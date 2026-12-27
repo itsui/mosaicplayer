@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Seek bar: click or drag the bar at the bottom of a video to jump in it.
 - `,` and `.` move one frame back or forward: the video under the mouse, or all
