@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Opening videos while MosaicPlayer is running (from the file manager, a
+  terminal or another app) adds them to the open window instead of starting
+  a second one. Launches with options such as `--layout` still get their own.
+
 ## 0.3.0 — first public release
 
 - Puzzle layouts that fill the screen with mixed portrait and landscape videos:

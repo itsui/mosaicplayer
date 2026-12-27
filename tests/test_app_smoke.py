@@ -502,3 +502,30 @@ def test_random_positions_are_not_snapped_to_keyframes(app, window, tmp_path):
     positions = [tile.progress()[0] for tile in c.tiles]
     assert len({round(p, 1) for p in positions}) >= 3, positions
     assert max(positions) > 1.0
+
+
+def test_second_launch_adds_to_open_window(app, window, clips, tmp_path):
+    """`mosaicplayer more.mp4` while a window is open adds to it and exits."""
+    import sys
+    from pathlib import Path
+    from mosaicplayer.instance import SingleInstance
+    name = f"/tmp/mp-smoke-{os.getpid()}"
+    instance = SingleInstance(name)
+    assert instance.claim()
+    assert instance.listen(window.open_from_other_launch)
+    try:
+        window.load([str(clips / "c0.mp4")])
+        pump(app, 1.0)
+        assert len(window.canvas.tiles) == 1
+        root = Path(__file__).resolve().parent.parent
+        env = {**os.environ, "MOSAICPLAYER_INSTANCE": name, "PYTHONPATH": str(root)}
+        proc = subprocess.Popen([sys.executable, "-m", "mosaicplayer", "c1.mp4", "c2.mp4"],
+                                cwd=clips, env=env)
+        end = time.monotonic() + 20
+        while proc.poll() is None and time.monotonic() < end:
+            pump(app, 0.05)
+        assert proc.returncode == 0
+        pump(app, 1.5)
+        assert len(window.canvas.tiles) == 3  # appended, not replaced
+    finally:
+        instance.close()

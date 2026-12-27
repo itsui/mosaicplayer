@@ -88,8 +88,13 @@ def apply_overrides(cfg, overrides: dict):
     cfg.save = save_without_overrides
 
 
-def main(argv=None):
-    limit_malloc_arenas()
+def is_plain_open(parser, args) -> bool:
+    """Only videos/folders/playlists were given, no options."""
+    return all(value == parser.get_default(name)
+               for name, value in vars(args).items() if name != "inputs")
+
+
+def build_parser():
     parser = argparse.ArgumentParser(prog="mosaicplayer", description=__doc__)
     parser.add_argument("inputs", nargs="*", help="video files, folders or .gpls/.m3u playlists")
     parser.add_argument("--layout", choices=list(LAYOUT_MODES), help="packing mode")
@@ -105,7 +110,24 @@ def main(argv=None):
     parser.add_argument("--quit-after", type=float, metavar="SECONDS", help=argparse.SUPPRESS)
     parser.add_argument("--no-save-config", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--no-confirm", action="store_true", help=argparse.SUPPRESS)
+    return parser
+
+
+def main(argv=None):
+    limit_malloc_arenas()
+    parser = build_parser()
     args = parser.parse_args(argv)
+
+    # A plain "open these" launch goes to the window already open. Runs with
+    # options (a different layout, debugging, the test hooks) get their own
+    # window; only test runs stay out of the way of later launches entirely.
+    instance = None
+    if not (args.quit_after or args.screenshot or args.no_save_config or args.no_confirm):
+        from .instance import SingleInstance, absolute
+        instance = SingleInstance()
+        if not instance.claim() and is_plain_open(parser, args):
+            if instance.forward([absolute(item) for item in args.inputs]):
+                return 0
 
     # QStandardPaths (for the log folder) needs the app name, set below; log
     # to the terminal until then.
@@ -122,7 +144,7 @@ def main(argv=None):
     # it would be "__main__.py".
     app = QApplication(["mosaicplayer"])
     if sys.platform != "win32" or app.platformName() != "windows":
-        return run_app(app, args)
+        return run_app(app, args, instance)
 
     # Keep the COM MTA alive between WASAPI players and through Qt shutdown.
     from ctypes import OleDLL, POINTER, byref, c_void_p
@@ -135,9 +157,9 @@ def main(argv=None):
         ole.CoIncrementMTAUsage(byref(cookie))
     except OSError:
         logging.getLogger(__name__).warning("Could not keep the Windows audio COM apartment alive")
-        return run_app(app, args)
+        return run_app(app, args, instance)
     try:
-        return run_app(app, args)
+        return run_app(app, args, instance)
     finally:
         try:
             app.shutdown()
@@ -145,7 +167,7 @@ def main(argv=None):
             ole.CoDecrementMTAUsage(cookie)
 
 
-def run_app(app, args):
+def run_app(app, args, instance=None):
     app.setApplicationName("MosaicPlayer")
     app.setOrganizationName("mosaicplayer")
     # Matches mosaicplayer.desktop, so the menu entry and the taskbar button
@@ -214,6 +236,8 @@ def run_app(app, args):
             for name, value in overrides.items():
                 setattr(cfg, name, value)
             win._settings_changed()
+    if instance and instance.primary and instance.listen(win.open_from_other_launch):
+        app.aboutToQuit.connect(instance.close)
 
     if args.quit_after:
         QTimer.singleShot(int(max(args.quit_after - 10, 1) * 1000), win.canvas.tile_fps)

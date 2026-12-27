@@ -449,6 +449,17 @@ class MainWindow(QMainWindow):
         if paths:
             self.load(paths)
 
+    def open_from_other_launch(self, paths: list[str]):
+        """Videos given to a second launch: add them here (none: just come to the front)."""
+        if self.isMinimized():
+            # Keeps fullscreen or maximized; changeEvent resumes the players.
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized | Qt.WindowActive)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        if paths:
+            self.load(paths)
+
     # --- settings -----------------------------------------------------------
 
     def open_settings(self):
