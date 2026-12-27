@@ -529,3 +529,31 @@ def test_second_launch_adds_to_open_window(app, window, clips, tmp_path):
         assert len(window.canvas.tiles) == 3  # appended, not replaced
     finally:
         instance.close()
+
+
+def test_seek_bar_click_and_drag(app, window, clips):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtTest import QTest
+    c = window.canvas
+    window.load([next(clips.iterdir())])
+    pump(app, 2.0)
+    tile = c._layout_tiles[0]
+    c.set_all_end_action("loop")
+    r = c._rect_of(tile)
+    y = r.bottom() - 5
+    at = lambda f: QPointF(r.left() + r.width() * f, y).toPoint()
+    QTest.mouseMove(c, at(0.5))
+    QTest.mouseClick(c, Qt.LeftButton, Qt.NoModifier, at(0.75))
+    pump(app, 0.3)
+    assert not tile.paused  # clicking the bar seeks, it doesn't pause
+    assert abs(tile.progress()[0] - 1.5) < 0.35
+    QTest.mousePress(c, Qt.LeftButton, Qt.NoModifier, at(0.6))
+    QTest.mouseMove(c, at(0.4))
+    QTest.mouseMove(c, QPointF(r.left() + r.width() * 0.1, r.center().y()).toPoint())  # off the bar
+    QTest.mouseRelease(c, Qt.LeftButton, Qt.NoModifier, QPointF(r.left() + r.width() * 0.1, r.center().y()).toPoint())
+    pump(app, 0.3)
+    assert not tile.paused and c._scrub is None
+    assert tile.progress()[0] < 0.6
+    QTest.mouseClick(c, Qt.LeftButton, Qt.NoModifier, r.center().toPoint())
+    pump(app, 0.1)
+    assert tile.paused  # clicking the picture still pauses

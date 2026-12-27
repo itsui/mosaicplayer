@@ -32,7 +32,7 @@ HELP = """<h3>MosaicPlayer keys</h3><table cellspacing=4>
 <tr><td><b>Drag</b> a video</td><td>swap it with another</td><td><b>Del</b></td><td>remove hovered video</td></tr>
 <tr><td><b>1</b>–<b>5</b></td><td>puzzle, rows, columns, grid, fixed grid</td><td><b>R</b></td><td>reshuffle puzzle</td></tr>
 <tr><td><b>C</b></td><td>allow cropping on / off</td><td><b>[ ]</b></td><td>gap smaller / bigger</td></tr>
-<tr><td><b>B</b></td><td>puzzle tile sizes: equal / balanced / fill</td><td></td><td></td></tr>
+<tr><td><b>B</b></td><td>puzzle tile sizes: equal / balanced / fill</td><td><b>Click/drag</b> bottom bar</td><td>seek within a video</td></tr>
 <tr><td><b>+ / −</b>, <b>Alt+wheel</b></td><td>make hovered video bigger / smaller</td><td><b>0</b></td><td>normal size</td></tr>
 <tr><td><b>N</b></td><td>random video from the same folder</td><td><b>S</b></td><td>random positions for all</td></tr>
 <tr><td><b>Y</b></td><td>sync all to hovered video's time</td><td><b>Home</b></td><td>restart all</td></tr>

@@ -28,6 +28,8 @@ from .tile import DecoderPolicy, Tile
 
 log = logging.getLogger(__name__)
 
+INFO_BAR_H = 26  # hover bar at the bottom of a tile; also the seek bar's hit area
+
 GL_COLOR_BUFFER_BIT = 0x4000
 
 QUICK_BUDGET_S = 0.12  # first puzzle layout, computed on the UI thread
@@ -60,6 +62,9 @@ class Canvas(QOpenGLWidget):
         self._frame_times: list[float] = []
         self._press: tuple[QPointF, Tile] | None = None
         self._dragging = False
+        self._scrub: Tile | None = None  # tile whose seek bar is being dragged
+        self._scrub_time = 0.0
+        self._mouse = QPointF(-1, -1)
         self.pool: RenderPool | None = None  # created once the GL context exists
         self._blitter: QOpenGLTextureBlitter | None = None
         self._unassigned: list[Tile] = []
@@ -528,14 +533,24 @@ class Canvas(QOpenGLWidget):
     def _paint_info_bar(self, p: QPainter, tile: Tile, r: QRectF, full: bool):
         if self.cfg.titles == "never" and not full:
             return
-        bar = QRectF(r.left(), r.bottom() - 26, r.width(), 26)
+        bar = QRectF(r.left(), r.bottom() - INFO_BAR_H, r.width(), INFO_BAR_H)
         p.fillRect(bar, QColor(0, 0, 0, 150))
         text = tile.title
         if full:
             pos, dur = tile.progress()
             if dur > 0:
-                p.fillRect(QRectF(bar.left(), bar.bottom() - 3, bar.width() * pos / dur, 3),
+                active = tile is self._scrub or bar.contains(self._mouse)
+                h = 6 if active else 3
+                if active:
+                    p.fillRect(QRectF(bar.left(), bar.bottom() - h, bar.width(), h),
+                               QColor(255, 255, 255, 60))
+                x = bar.left() + bar.width() * min(pos / dur, 1.0)
+                p.fillRect(QRectF(bar.left(), bar.bottom() - h, x - bar.left(), h),
                            QColor(120, 200, 255))
+                if active:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(255, 255, 255))
+                    p.drawEllipse(QPointF(x, bar.bottom() - h / 2), 6, 6)
             decoder = "GPU" if tile.on_gpu else "CPU"
             text = f"{tile.title}   {_fmt(pos)} / {_fmt(dur)}   [{decoder}]"
         p.setPen(QColor(235, 235, 235))
@@ -575,11 +590,42 @@ class Canvas(QOpenGLWidget):
                 return self._logical(self._shown_rect(t, rect))
         return None
 
+    def _seek_fraction(self, tile: Tile | None, pos: QPointF, anywhere=False) -> float | None:
+        """Where on ``tile``'s seek bar ``pos`` is (0..1), or None if not on it.
+
+        ``anywhere`` ignores the height check, for a drag that wandered off the bar.
+        """
+        if tile is None or tile.error or tile.progress()[1] <= 0:
+            return None
+        r = self._rect_of(tile)
+        if r is None or r.width() <= 0:
+            return None
+        if not anywhere and not (r.contains(pos) and pos.y() >= r.bottom() - INFO_BAR_H):
+            return None
+        return min(max((pos.x() - r.left()) / r.width(), 0.0), 1.0)
+
+    def _scrub_to(self, pos: QPointF, final=False):
+        tile = self._scrub
+        frac = self._seek_fraction(tile, pos, anywhere=True)
+        if frac is None:
+            return
+        now = time.monotonic()
+        # Keyframe seeks while dragging (fast, ~20 per second at most);
+        # an exact one on release so it lands where the mouse let go.
+        if final or now - self._scrub_time > 0.05:
+            self._scrub_time = now
+            tile.seek_to(frac * tile.progress()[1], exact=final)
+        self.update()
+
     def mouseMoveEvent(self, event):
         self.unsetCursor()
         if self.cfg.hide_cursor_ms > 0:
             self._cursor_timer.start(self.cfg.hide_cursor_ms)
         pos = event.position()
+        self._mouse = pos
+        if self._scrub is not None:
+            self._scrub_to(pos)
+            return
         if self._press and not self._dragging:
             if (pos - self._press[0]).manhattanLength() > DRAG_THRESHOLD_PX:
                 self._dragging = True
@@ -592,6 +638,9 @@ class Canvas(QOpenGLWidget):
         self._sync_overlay_timer()
 
     def leaveEvent(self, event):
+        self._mouse = QPointF(-1, -1)
+        if self._scrub is not None:
+            return  # still dragging the seek bar (mouse is grabbed)
         self.hovered = None
         self._sync_overlay_timer()
         self.update()
@@ -619,6 +668,11 @@ class Canvas(QOpenGLWidget):
         if tile is None:
             return
         if event.button() == Qt.LeftButton:
+            if self._seek_fraction(tile, event.position()) is not None:
+                self._scrub, self._press = tile, None
+                self._scrub_time = 0.0
+                self._scrub_to(event.position())
+                return
             self._press = (event.position(), tile)
             self._dragging = False
         elif event.button() == Qt.MiddleButton:
@@ -626,6 +680,13 @@ class Canvas(QOpenGLWidget):
             self.update()
 
     def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self._scrub is not None:
+            self._scrub_to(event.position(), final=True)
+            self._scrub = None
+            self.hovered = self.tile_at(event.position())
+            self._sync_overlay_timer()
+            self.update()
+            return
         if event.button() != Qt.LeftButton or not self._press:
             return
         _, source = self._press
@@ -642,6 +703,10 @@ class Canvas(QOpenGLWidget):
 
     def mouseDoubleClickEvent(self, event):
         tile = self.tile_at(event.position())
+        if (event.button() == Qt.LeftButton
+                and self._seek_fraction(tile, event.position()) is not None):
+            self.mousePressEvent(event)  # a quick second click on the seek bar: seek again
+            return
         if tile is not None and event.button() == Qt.LeftButton:
             self._press = None  # don't treat the second click as a pause toggle
             tile.toggle_pause()  # undo the pause from the first click
