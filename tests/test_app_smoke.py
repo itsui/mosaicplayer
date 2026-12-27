@@ -220,6 +220,40 @@ def test_wheel_acts_once_per_notch(app, window, clips):
     assert tile.entry.size_weight == 1.0
 
 
+def test_frame_steps(app, window, clips):
+    c = window.canvas
+    window.load([clips])
+    pump(app, 2.5)
+    c.hovered = None
+    c.set_all_paused(True)
+    for t in c.tiles:
+        t.seek_to(1.0, exact=True)
+    pump(app, 0.6)
+
+    def times():
+        return [t.player.time_pos for t in c.tiles]
+
+    def moved(before):
+        return [round(b - a, 2) for a, b in zip(before, times())]
+
+    start = times()
+    c.step_frames()
+    pump(app, 0.6)
+    assert moved(start) == [0.04] * 6  # the clips have 25 frames per second
+    c.step_frames(back=True)
+    pump(app, 1.0)
+    assert moved(start) == [0.0] * 6
+    c.hovered = c.tiles[2]  # only the video under the mouse
+    c.step_frames()
+    pump(app, 0.6)
+    assert moved(start) == [0.0, 0.0, 0.04, 0.0, 0.0, 0.0]
+    c.hovered = None
+    c.set_all_paused(False)
+    c.step_frames()  # stepping a playing video pauses it, and that is remembered
+    pump(app, 0.3)
+    assert c.all_paused() and all(t.entry.paused for t in c.tiles)
+
+
 def test_keyboard_shortcuts(app, window, clips):
     import time
     from PySide6.QtTest import QTest

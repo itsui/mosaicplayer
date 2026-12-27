@@ -97,6 +97,7 @@ Right-click anywhere for all options.
 | Click / double-click | pause one video / show it full screen |
 | Middle-click | mute or unmute one video |
 | Mouse wheel, ← → | jump 5 s back or forward (Shift: 30 s) |
+| , and . | one frame back or forward: the video under the mouse, or all when the mouse is outside |
 | Ctrl+wheel, Z | zoom into a video, reset zoom |
 | Drag a video onto another | swap them |
 | +, −, 0, Alt+wheel | bigger, smaller, normal size |
