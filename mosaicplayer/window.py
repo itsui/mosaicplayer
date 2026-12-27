@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import random
 import threading
 from dataclasses import fields
@@ -40,6 +41,7 @@ HELP = """<h3>MosaicPlayer keys</h3><table cellspacing=4>
 <tr><td><b>T</b></td><td>stay on top</td><td><b>Ctrl+M</b></td><td>show / hide the menu bar</td></tr>
 <tr><td><b>Ctrl+O</b></td><td>open videos</td><td><b>Ctrl+Shift+O</b></td><td>add folder (with subfolders)</td></tr>
 <tr><td><b>Ctrl+L</b></td><td>open playlist</td><td><b>Ctrl+U</b></td><td>open URL</td></tr>
+<tr><td><b>Ctrl+Shift+L</b></td><td>open last session</td><td></td><td></td></tr>
 <tr><td><b>Ctrl+S</b></td><td>save playlist</td><td><b>Ctrl+Shift+S</b></td><td>save playlist as</td></tr>
 <tr><td><b>Ctrl+N</b>, <b>Ctrl+W</b></td><td>new: clear all videos</td><td><b>Ctrl+Q</b></td><td>quit</td></tr>
 <tr><td><b>Ctrl+,</b></td><td>settings</td><td><b>F1</b>, <b>?</b></td><td>this help</td></tr>
@@ -48,7 +50,10 @@ HELP = """<h3>MosaicPlayer keys</h3><table cellspacing=4>
 PLAYLIST_SETTINGS_KEY = "mosaicplayer"  # in the playlist's #P: line (GridPlayer ignores it)
 SPEEDS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)
 MANY_VIDEOS = 64  # ask before going above this many players
+SESSION_FILE = "last-session.gpls"  # the videos open last time, saved automatically
+SESSION_SAVE_MS = 30_000  # also save it this often, so positions survive a crash
 PLAYLIST_FILTER = "Playlists (*.gpls *.m3u *.m3u8)"
+log = logging.getLogger(__name__)
 VIDEO_FILTER = ("Videos and playlists (*.mp4 *.mkv *.webm *.mov *.avi *.m4v *.wmv *.flv *.ts "
                 "*.mpg *.mpeg *.gif *.gpls *.m3u *.m3u8);;All files (*)")
 
@@ -92,6 +97,16 @@ class MainWindow(QMainWindow):
         self._empty.setStyleSheet("color: #888; font-size: 20px; background: transparent;")
         self._empty.setAttribute(Qt.WA_TransparentForMouseEvents)
         QVBoxLayout(self.canvas).addWidget(self._empty)  # always fills the canvas
+
+        # The open videos are saved by themselves (after a change, every
+        # SESSION_SAVE_MS and on quit), so File > Open last session brings back
+        # a mosaic that was never saved as a playlist.
+        self._session_timer = QTimer(self, singleShot=True, interval=2000)
+        self._session_timer.timeout.connect(self.save_session)
+        self.canvas.tiles_changed.connect(self._session_timer.start)
+        self._session_autosave = QTimer(self, interval=SESSION_SAVE_MS)
+        self._session_autosave.timeout.connect(self.save_session)
+        self._session_autosave.start()
 
         self._build_menus()
         self._apply_window_config()
@@ -138,6 +153,10 @@ class MainWindow(QMainWindow):
         self._act(m, "Open playlist…", self.open_playlist, ["Ctrl+L"])
         self.recent_menu = m.addMenu("Recent playlists")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
+        self.last_session_action = self._act(m, "Open last session", self.open_last_session,
+                                             ["Ctrl+Shift+L"])
+        m.aboutToShow.connect(
+            lambda: self.last_session_action.setEnabled(self._session_path().exists()))
         m.addSeparator()
         self._act(m, "Save playlist", self.save_playlist, ["Ctrl+S"])
         self._act(m, "Save playlist as…", lambda: self.save_playlist(ask=True), ["Ctrl+Shift+S"])
@@ -293,7 +312,7 @@ class MainWindow(QMainWindow):
 
     # --- open / save --------------------------------------------------------
 
-    def load(self, inputs):
+    def load(self, inputs, remember=True):
         was_empty = not self.canvas.tiles
         playlists = []
         entries: list[Entry] = []
@@ -324,7 +343,7 @@ class MainWindow(QMainWindow):
         if not entries:
             return
         opened_alone = was_empty and len(playlists) == 1 and len(inputs) == 1
-        for path in playlists:
+        for path in playlists if remember else ():
             # Ctrl+S saves back to a playlist only when it was opened on its own;
             # after merging it into other videos it would overwrite it with more.
             self._remember_playlist(path, save_target=opened_alone)
@@ -395,7 +414,7 @@ class MainWindow(QMainWindow):
         if path:
             self.open_playlist_path(path)
 
-    def open_playlist_path(self, path: str):
+    def open_playlist_path(self, path: str, remember=True):
         if self.canvas.tiles:
             answer = QMessageBox.question(
                 self, "Open playlist", "Replace the videos that are open now?",
@@ -403,8 +422,39 @@ class MainWindow(QMainWindow):
             if answer == QMessageBox.Cancel:
                 return
             if answer == QMessageBox.Yes:
+                self.save_session()
                 self.canvas.clear()
-        self.load([path])
+        self.load([path], remember=remember)
+
+    @staticmethod
+    def _session_path() -> Path:
+        return log_dir() / SESSION_FILE
+
+    def open_last_session(self):
+        path = self._session_path()
+        if not path.exists():
+            self.toast("No last session yet")
+            return
+        # Read before anything is closed: replacing the open videos saves them
+        # as the new last session.
+        session = path.with_name("opening-" + SESSION_FILE)
+        try:
+            session.write_bytes(path.read_bytes())
+        except OSError as e:
+            self.toast(f"Could not open the last session: {e}", 6000)
+            return
+        # Not a recent playlist, and Ctrl+S asks where to save it.
+        self.open_playlist_path(str(session), remember=False)
+
+    def save_session(self):
+        """Save the open videos as the last session (an empty window keeps the old one)."""
+        if not self.canvas.tiles:
+            return
+        try:
+            self._session_path().parent.mkdir(parents=True, exist_ok=True)
+            self._write_playlist(self._session_path(), save_positions=True, save_paused=True)
+        except OSError as e:
+            log.warning("could not save the last session: %s", e)
 
     def save_playlist(self, ask=False):
         if not self.canvas.tiles:
@@ -419,15 +469,19 @@ class MainWindow(QMainWindow):
                 return
             if not path.endswith(".gpls"):
                 path += ".gpls"
+        self._write_playlist(path, self.cfg.save_positions, self.cfg.save_paused)
+        self._remember_playlist(path)
+        self.toast(f"Saved {Path(path).name}")
+
+    def _write_playlist(self, path, save_positions: bool, save_paused: bool):
         self.canvas.snapshot_positions()
         self._playlist_params[PLAYLIST_SETTINGS_KEY] = {**self.cfg.playlist_settings(),
                                                         "seed": self.canvas.layout_seed}
         write_gpls(path, Playlist(self.canvas.entries(), self._playlist_params),
-                   save_positions=self.cfg.save_positions, save_paused=self.cfg.save_paused)
-        self._remember_playlist(path)
-        self.toast(f"Saved {Path(path).name}")
+                   save_positions=save_positions, save_paused=save_paused)
 
     def close_all(self):
+        self.save_session()
         self.canvas.clear()
         self._playlist_path = None
         self._playlist_params = {}
@@ -716,6 +770,8 @@ class MainWindow(QMainWindow):
         geometry = self._before_fullscreen[0] if self.isFullScreen() else None
         self._store.setValue("geometry", geometry or self.saveGeometry())
         self.cfg.save()
+        self._session_autosave.stop()
+        self.save_session()
         self.canvas.shutdown()
         super().closeEvent(event)
 

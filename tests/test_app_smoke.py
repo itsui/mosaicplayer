@@ -49,6 +49,9 @@ def window(app, tmp_path, monkeypatch):
     from mosaicplayer.window import MainWindow
     cfg = Config()
     monkeypatch.setattr(cfg, "save", lambda: None)
+    # Never touch the real last session.
+    monkeypatch.setattr(MainWindow, "_session_path",
+                        staticmethod(lambda: tmp_path / "last-session.gpls"))
     win = MainWindow(cfg)
     win.resize(900, 600)
     win.show()
@@ -557,3 +560,17 @@ def test_seek_bar_click_and_drag(app, window, clips):
     QTest.mouseClick(c, Qt.LeftButton, Qt.NoModifier, r.center().toPoint())
     pump(app, 0.1)
     assert tile.paused  # clicking the picture still pauses
+
+
+def test_last_session_comes_back(app, window, clips, tmp_path):
+    paths = sorted(str(p) for p in clips.iterdir())[:3]
+    window.load(paths)
+    window.set_layout_mode("rows")
+    window.close_all()  # never saved as a playlist
+    assert not window.canvas.tiles
+    window.save_session()  # an empty window keeps the last session
+    window.open_last_session()
+    assert [t.entry.path for t in window.canvas.tiles] == paths
+    assert window.cfg.layout_mode == "rows"
+    assert window._playlist_path is None  # Ctrl+S asks where to save it
+    assert not any("session" in p for p in window.cfg.recent_files)

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- File > Open last session (Ctrl+Shift+L) brings back the videos that were
+  open last time, with their layout and positions, even if they were never
+  saved as a playlist. They are saved by themselves while you watch, when you
+  close them and when you quit.
 - Opening videos while MosaicPlayer is running (from the file manager, a
   terminal or another app) adds them to the open window instead of starting
   a second one. Launches with options such as `--layout` still get their own.
