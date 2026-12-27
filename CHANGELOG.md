@@ -2,13 +2,25 @@
 
 ## Unreleased
 
+- Seek bar: click or drag the bar at the bottom of a video to jump in it.
+- `,` and `.` move one frame back or forward: the video under the mouse, or all
+  of them when the mouse is outside. Thanks to @zhouchuanfu.
 - File > Open last session (Ctrl+Shift+L) brings back the videos that were
   open last time, with their layout and positions, even if they were never
-  saved as a playlist. They are saved by themselves while you watch, when you
-  close them and when you quit.
-- Opening videos while MosaicPlayer is running (from the file manager, a
-  terminal or another app) adds them to the open window instead of starting
-  a second one. Launches with options such as `--layout` still get their own.
+  saved as a playlist. They are saved on this computer while you watch, when
+  you close them and when you quit.
+- Opening videos while MosaicPlayer is running (from the file manager or a
+  terminal) adds them to the open window instead of starting a second one.
+  Launches with options such as `--layout` still get their own.
+- Optional, for many 4K, 1440p or 60 fps videos: Settings > Decoding > Play
+  heavy videos from lighter copies. Each one is copied once in the background
+  at a smaller size, and its tile switches to the copy at the same moment. The
+  originals are untouched. Needs ffmpeg installed; the copies use up to 30 GB
+  in the cache folder, and the ones not used for longest go first.
+- Windows: fixed crashes and freezes around sound (closing after reopening a
+  playlist, and dropping or opening videos after muting or removing one), and
+  playlists with `file:///C:/…` links or old Windows file names. A timed run
+  no longer saves an extra blank screenshot. Thanks to @Cybornut.
 
 ## 0.3.0 — first public release
 

@@ -574,3 +574,33 @@ def test_last_session_comes_back(app, window, clips, tmp_path):
     assert window.cfg.layout_mode == "rows"
     assert window._playlist_path is None  # Ctrl+S asks where to save it
     assert not any("session" in p for p in window.cfg.recent_files)
+
+
+def test_heavy_videos_switch_to_lighter_copies(app, window, clips, tmp_path):
+    from mosaicplayer.config import Config
+    assert not Config().proxies  # only when the user turns it on
+    c = window.canvas
+    c.proxies.folder = tmp_path / "proxies"
+    window.load([clips / "c0.mp4"])
+    pump(app, 1.0)
+    assert not c.proxies.folder.exists() and not c.proxies.busy()
+    window.close_all()
+
+    window.cfg.proxies, window.cfg.proxy_threshold_mpx, c.proxies.height = True, 1.0, 120
+    window.cfg.proxies = False
+    window.load([clips / "c0.mp4"])
+    pump(app, 1.0)
+    tile = c.tiles[0]
+    c.set_all_paused(True)
+    tile.seek_to(1.0, exact=True)
+    pump(app, 0.5)
+    assert abs(tile.player.time_pos - 1.0) < 0.1
+    window.cfg.proxies = True
+    c._maybe_make_proxy(tile)
+    end = time.monotonic() + 20
+    while not tile.proxy_path and time.monotonic() < end:
+        pump(app, 0.05)
+    pump(app, 0.8)
+    assert tile.proxy_path and tile.player.path == tile.proxy_path
+    assert tile.paused and abs(tile.player.time_pos - 1.0) < 0.1  # same moment
+    assert tile.entry.path == str(clips / "c0.mp4")  # playlists keep the original

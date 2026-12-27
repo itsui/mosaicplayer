@@ -24,6 +24,7 @@ from .layout import (LayoutResult, Rect, fixed_grid, grid_layout, justified_colu
 from .playlist import Entry, natural_key, next_in_folder, siblings
 from .render import Fence, RenderPool, sync_functions
 from .options import NEXT, RANDOM
+from .proxy import ProxyMaker
 from .tile import DecoderPolicy, Tile
 
 log = logging.getLogger(__name__)
@@ -50,6 +51,9 @@ class Canvas(QOpenGLWidget):
         super().__init__(parent)
         self.cfg = config
         self.policy = self._make_policy()
+        self.proxies = ProxyMaker(config.proxy_height, parent=self)
+        self.proxies.ready.connect(self._on_proxy_ready)
+        self._ffmpeg_hint_shown = False
         self.tiles: list[Tile] = []
         self.rects: list[Rect] = []
         self._layout_tiles: list[Tile] = []
@@ -115,7 +119,8 @@ class Canvas(QOpenGLWidget):
         self.tiles_changed.emit()
 
     def _add_tile(self, entry: Entry) -> Tile:
-        tile = Tile(entry, self.policy, self.cfg.end_action, self.cfg.scaling, self)
+        tile = Tile(entry, self.policy, self.cfg.end_action, self.cfg.scaling, self,
+                    resolve=self._proxy_for)
         tile.aspect_changed.connect(lambda t=tile: self._on_aspect(t))
         tile.failed.connect(self.update)
         tile.reached_end.connect(lambda t=tile: self._on_reached_end(t))
@@ -149,6 +154,8 @@ class Canvas(QOpenGLWidget):
             self.set_solo(None)
         self._destroy_tile(tile)
         self.tiles.remove(tile)
+        if not any(t.entry.path == tile.entry.path for t in self.tiles):
+            self.proxies.cancel(tile.entry.path)
         self._forget_from_layout({id(tile)})
         self.hovered = None
         self.schedule_relayout()
@@ -181,6 +188,9 @@ class Canvas(QOpenGLWidget):
         entries = [t.entry for t in self.tiles]
         self.clear()
         self.policy = self._make_policy()
+        if self.proxies.height != self.cfg.proxy_height or not self.cfg.proxies:
+            self.proxies.stop()
+            self.proxies.height = self.cfg.proxy_height
         if self.pool is not None and len(self.pool.workers) != self.cfg.render_threads:
             self.pool.stop()
             self.pool = RenderPool(self.context(), self.cfg.render_threads)
@@ -198,7 +208,32 @@ class Canvas(QOpenGLWidget):
         if tile not in self.tiles:
             return  # closed while the notification was queued
         tile.apply_decoder_policy()
+        self._maybe_make_proxy(tile)
         self.schedule_relayout()
+
+    # --- lighter copies of heavy videos ---------------------------------------
+
+    def _proxy_for(self, path: str) -> str | None:
+        return self.proxies.lookup(path) if self.cfg.proxies else None
+
+    def _maybe_make_proxy(self, tile: Tile):
+        if not self.cfg.proxies or not tile.wants_proxy(self.cfg.proxy_threshold_mpx):
+            return
+        if not self.proxies.available:
+            if not self._ffmpeg_hint_shown:
+                self._ffmpeg_hint_shown = True
+                self.message.emit("Lighter copies of heavy videos need ffmpeg, which isn't installed")
+            return
+        was_busy = self.proxies.busy()
+        if self.proxies.request(tile.entry.path, tile.player.duration or 0.0) and not was_busy:
+            self.message.emit("Making lighter copies of heavy videos so they play smoothly…")
+
+    def _on_proxy_ready(self, src: str, proxy: str):
+        if not self.cfg.proxies:
+            return
+        for t in self.tiles:
+            if t.entry.path == src:
+                t.use_proxy(proxy)
 
     def _on_reached_end(self, tile: Tile):
         if tile not in self.tiles:
@@ -552,6 +587,8 @@ class Canvas(QOpenGLWidget):
                     p.setBrush(QColor(255, 255, 255))
                     p.drawEllipse(QPointF(x, bar.bottom() - h / 2), 6, 6)
             decoder = "GPU" if tile.on_gpu else "CPU"
+            if tile.proxy_path:
+                decoder += ", lighter copy"
             text = f"{tile.title}   {_fmt(pos)} / {_fmt(dur)}   [{decoder}]"
         p.setPen(QColor(235, 235, 235))
         elided = p.fontMetrics().elidedText(text, Qt.ElideMiddle, int(bar.width() - 16))
@@ -570,6 +607,9 @@ class Canvas(QOpenGLWidget):
                f"   max crop {info.max_crop * 100:.0f}%" if info and info.rects else ""),
             f"redraws/s: {len(self._frame_times)}   video frames/s per tile: {self.tile_fps():.1f}",
         ]
+        if self.cfg.proxies:
+            light = sum(1 for t in self.tiles if t.proxy_path)
+            lines.append(f"{light} playing a lighter copy   {self.proxies.status()}")
         box = QRectF(10, 10, 620, 18 * len(lines) + 12)
         p.fillRect(box, QColor(0, 0, 0, 170))
         p.setPen(QColor(200, 255, 200))
@@ -868,6 +908,7 @@ class Canvas(QOpenGLWidget):
         self.grabFramebuffer().save(path)
 
     def shutdown(self):
+        self.proxies.stop()
         for tile in self.tiles:
             self._destroy_tile(tile)
         self._forget_from_layout({id(t) for t in self.tiles})

@@ -124,7 +124,7 @@ class Tile(QObject):
     _loaded = Signal()  # mpv thread -> UI thread
 
     def __init__(self, entry: Entry, policy: DecoderPolicy, end_action=LOOP,
-                 scaling="balanced", parent=None):
+                 scaling="balanced", parent=None, resolve=None):
         super().__init__(parent)
         self.entry = entry
         self.policy = policy
@@ -146,6 +146,10 @@ class Tile(QObject):
         self._at_end = False
         self.closed = False
         self._video_pixels = 0
+        # ``resolve(path)`` gives a lighter copy of a video to play instead, or None.
+        self._resolve = resolve or (lambda _path: None)
+        self.proxy_path: str | None = None  # the lighter copy being played, if any
+        self._keep_position: float | None = None  # where to continue after switching files
 
         # GPU modes start on the GPU (if there's room) before the size is known;
         # auto/CPU start on the CPU and move up once the video turns out large.
@@ -209,10 +213,14 @@ class Tile(QObject):
         if not params or not params.get("aspect"):
             return
         aspect = params["aspect"]
-        if not self.aspect_known or abs(aspect - self.aspect) > 1e-3:
+        pixels = params.get("w", 0) * params.get("h", 0)
+        # A lighter copy keeps the shape but not the size; the decoder choice
+        # depends on the size, so report that too.
+        if not self.aspect_known or abs(aspect - self.aspect) > 1e-3 \
+                or pixels != self._video_pixels:
             self.aspect = aspect
             self.aspect_known = True
-            self._video_pixels = params.get("w", 0) * params.get("h", 0)
+            self._video_pixels = pixels
             self.aspect_changed.emit()
 
     def _on_pause(self, _name, value):
@@ -229,7 +237,10 @@ class Tile(QObject):
     @_while_open
     def _after_load(self):
         """UI thread: restore a saved position or jump to a random one."""
-        if self._resume_at:
+        if self._keep_position is not None:  # switched to a lighter copy mid-play
+            self.seek_to(self._keep_position, exact=True)
+            self._keep_position = None
+        elif self._resume_at:
             self.seek_to(self._resume_at, exact=True)
             self._resume_at = 0.0
         elif self.entry.start_random:
@@ -257,6 +268,29 @@ class Tile(QObject):
             self.uses_gpu = use_gpu
             self.player.hwdec = self.policy.gpu_hwdec if use_gpu else "no"
 
+    def wants_proxy(self, threshold_mpx: float) -> bool:
+        """True if this video is heavy enough to be worth a lighter copy."""
+        return (self.proxy_path is None and not self.error and "://" not in self.entry.path
+                and self.load_mpx >= threshold_mpx)
+
+    def _media(self, path: str) -> str:
+        """What to play for ``path``: its lighter copy if there is one."""
+        self.proxy_path = self._resolve(path) if "://" not in path else None
+        return self.proxy_path or path
+
+    @_while_open
+    def use_proxy(self, proxy: str):
+        """Switch to a lighter copy of the current video, at the same moment."""
+        if self.proxy_path == proxy:
+            return
+        position = self.player.time_pos
+        if self._resume_at:  # not at its saved position yet: go there instead
+            position, self._resume_at = self._resume_at, 0.0
+        self._keep_position = position  # None (not started yet): start as usual
+        log.info("%s: switching to its lighter copy at %s s", self.title, position)
+        self.proxy_path = proxy
+        self.player.play(proxy)
+
     @property
     def on_gpu(self) -> bool:
         return self._hwdec_current not in ("no", "")
@@ -276,7 +310,7 @@ class Tile(QObject):
             return
         self._ctx.update_cb = self._on_render_update
         if self.player.path is None:
-            self.player.play(self.entry.path)
+            self.player.play(self._media(self.entry.path))
 
     def _on_render_update(self):
         self._dirty = True
@@ -485,7 +519,8 @@ class Tile(QObject):
         self.error = None
         self.aspect_known = False
         self.created = time.monotonic()
-        self.player.play(path)
+        self._keep_position = None
+        self.player.play(self._media(path))
 
     def close(self):
         """Free the player. GL resources must already be released by the worker."""

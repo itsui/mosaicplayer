@@ -33,6 +33,8 @@ RANGES = {
     "gpu_budget_mpx": (50.0, 20000.0),
     "max_gpu_tiles": (0, 200),
     "auto_threshold_mpx": (0.0, 2000.0),
+    "proxy_height": (240, 2160),
+    "proxy_threshold_mpx": (10.0, 5000.0),
     "render_threads": (1, 16),
     "hide_cursor_ms": (0, 60000),
     "recent_limit": (0, 50),
@@ -88,6 +90,11 @@ class Config:
     max_gpu_tiles: int = 24
     auto_threshold_mpx: float = 70.0
     scaling: str = "balanced"
+    # Heavy videos (1080p60, 1440p, 4K...) play from a lighter copy made in the
+    # background. Off by default: it needs ffmpeg and takes disk space.
+    proxies: bool = False
+    proxy_height: int = 720  # short side of the copies
+    proxy_threshold_mpx: float = 70.0  # copy videos above this (1080p30 is ~62 Mpx/s)
     render_threads: int = 4
 
     # Interface

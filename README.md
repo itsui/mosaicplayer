@@ -40,6 +40,8 @@ or at 60 fps.
 - **Loop, next file in the folder, or a random file** when a video ends.
 - **Playlists** that remember positions, sizes and the layout. Opens
   GridPlayer `.gpls` and VLC `.m3u` playlists.
+- **Pick up where you left off:** *File → Open last session* brings back the
+  videos you had open, even if you never saved them.
 - **Free and open source.** No ads, no account, works offline.
 
 ## Use it for
@@ -97,6 +99,7 @@ Right-click anywhere for all options.
 | Click / double-click | pause one video / show it full screen |
 | Middle-click | mute or unmute one video |
 | Mouse wheel, ← → | jump 5 s back or forward (Shift: 30 s) |
+| Click or drag the bar at the bottom of a video | jump anywhere in it |
 | , and . | one frame back or forward: the video under the mouse, or all when the mouse is outside |
 | Ctrl+wheel, Z | zoom into a video, reset zoom |
 | Drag a video onto another | swap them |
@@ -108,6 +111,7 @@ Right-click anywhere for all options.
 | F or F11, T, Ctrl+M, H | fullscreen, stay on top, menu bar, stats |
 | Ctrl+O, Ctrl+Shift+O, Ctrl+U, Ctrl+L | open videos, folder, web address, playlist |
 | Ctrl+N, Ctrl+S, Ctrl+Shift+S | new, save playlist, save as |
+| Ctrl+Shift+L | open last session |
 | Ctrl+, , F1 | settings, help |
 
 </details>

@@ -14,7 +14,8 @@ from .layout import BALANCE_MODES, LAYOUT_MODES
 from .options import DECODER_MODES, END_ACTIONS
 
 RELOAD_FIELDS = ("decoder_mode", "hwdec_api", "gpu_budget_mpx", "max_gpu_tiles",
-                 "auto_threshold_mpx", "scaling", "render_threads")
+                 "auto_threshold_mpx", "scaling", "render_threads", "proxies", "proxy_height",
+                 "proxy_threshold_mpx")
 
 
 def _combo(options: dict, current: str) -> QComboBox:
@@ -107,6 +108,18 @@ class SettingsDialog(QDialog):
         self.render_threads = QSpinBox(minimum=1, maximum=16, value=c.render_threads)
         form.addRow("Render threads", self.render_threads)
         form.addRow(_note("More threads keep many tiles smooth; 4 suits ~60 videos."))
+        self.proxies = QCheckBox("Play heavy videos from lighter copies", checked=c.proxies)
+        self.proxy_height = QSpinBox(minimum=240, maximum=2160, singleStep=60,
+                                     value=c.proxy_height, suffix=" px")
+        self.proxy_threshold = QSpinBox(minimum=10, maximum=5000, singleStep=10,
+                                        value=int(c.proxy_threshold_mpx), suffix=" Mpx/s")
+        form.addRow(self.proxies)
+        form.addRow("Copies: short side", self.proxy_height)
+        form.addRow("Copy videos above", self.proxy_threshold)
+        form.addRow(_note("High-resolution or 60 fps videos are copied once, in the "
+                          "background, at a smaller size; their tiles switch over when the "
+                          "copy is ready. The originals are not changed. Needs ffmpeg "
+                          "installed, and up to 30 GB of disk space."))
         form.addRow(_note("Changing decoder or scaling settings reloads all videos."))
         tabs.addTab(_page(form), "Decoding")
 
@@ -180,6 +193,8 @@ class SettingsDialog(QDialog):
                             (self.max_gpu, d.max_gpu_tiles),
                             (self.threshold, int(d.auto_threshold_mpx)),
                             (self.render_threads, d.render_threads),
+                            (self.proxy_height, d.proxy_height),
+                            (self.proxy_threshold, int(d.proxy_threshold_mpx)),
                             (self.hide_cursor, d.hide_cursor_ms),
                             (self.recent_limit, d.recent_limit)):
             spin.setValue(value)
@@ -187,7 +202,7 @@ class SettingsDialog(QDialog):
                              (self.pause_min, d.pause_when_minimized), (self.on_top, d.stay_on_top),
                              (self.menubar, d.show_menubar), (self.start_fs, d.start_fullscreen),
                              (self.save_positions, d.save_positions),
-                             (self.save_paused, d.save_paused)):
+                             (self.save_paused, d.save_paused), (self.proxies, d.proxies)):
             check.setChecked(value)
         self._background = QColor(d.background)
         self._update_bg_button()
@@ -213,6 +228,9 @@ class SettingsDialog(QDialog):
             auto_threshold_mpx=float(self.threshold.value()),
             scaling=self.scaling.currentData(),
             render_threads=self.render_threads.value(),
+            proxies=self.proxies.isChecked(),
+            proxy_height=self.proxy_height.value(),
+            proxy_threshold_mpx=float(self.proxy_threshold.value()),
             titles=self.titles.currentData(),
             hide_cursor_ms=self.hide_cursor.value(),
             stay_on_top=self.on_top.isChecked(),
