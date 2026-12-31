@@ -415,16 +415,25 @@ class MainWindow(QMainWindow):
             self.open_playlist_path(path)
 
     def open_playlist_path(self, path: str, remember=True):
+        """Open a playlist in place of the open videos, offering to save those first."""
         if self.canvas.tiles:
-            answer = QMessageBox.question(
-                self, "Open playlist", "Replace the videos that are open now?",
-                QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Yes)
-            if answer == QMessageBox.Cancel:
+            if not self._offer_save():
                 return
-            if answer == QMessageBox.Yes:
-                self.save_session()
-                self.canvas.clear()
+            # Also forgets the old playlist's file, so Ctrl+S can't overwrite it.
+            self.close_all()
         self.load([path], remember=remember)
+
+    def _offer_save(self) -> bool:
+        """Ask whether to save the open videos; False means keep them open."""
+        box = QMessageBox(QMessageBox.Question, "Open playlist",
+                          "Save the current playlist before opening another one?",
+                          QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, self)
+        box.button(QMessageBox.Discard).setText("Don't save")
+        box.setDefaultButton(QMessageBox.Save)
+        answer = box.exec()
+        if answer == QMessageBox.Save:
+            return self.save_playlist()
+        return answer == QMessageBox.Discard
 
     @staticmethod
     def _session_path() -> Path:
@@ -456,22 +465,24 @@ class MainWindow(QMainWindow):
         except OSError as e:
             log.warning("could not save the last session: %s", e)
 
-    def save_playlist(self, ask=False):
+    def save_playlist(self, ask=False) -> bool:
+        """Save the open videos as a playlist; False if nothing was saved."""
         if not self.canvas.tiles:
             self.toast("Nothing to save")
-            return
+            return False
         path = self._playlist_path
         if ask or not path:
             start = path or str(Path(self._last_dir()) / "mosaic.gpls")
             path, _ = QFileDialog.getSaveFileName(self, "Save playlist", start,
                                                   "GridPlayer playlist (*.gpls)")
             if not path:
-                return
+                return False
             if not path.endswith(".gpls"):
                 path += ".gpls"
         self._write_playlist(path, self.cfg.save_positions, self.cfg.save_paused)
         self._remember_playlist(path)
         self.toast(f"Saved {Path(path).name}")
+        return True
 
     def _write_playlist(self, path, save_positions: bool, save_paused: bool):
         self.canvas.snapshot_positions()

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Opening a playlist (File > Open playlist, Recent playlists, Open last session)
+  while videos are open now asks whether to save the current ones, then replaces
+  them. Before, answering No to its question added the playlist to the open
+  videos. To add one on purpose, drop it on the window.
+
 ## 0.4.0
 
 - Seek bar: click or drag the bar at the bottom of a video to jump in it.

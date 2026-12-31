@@ -604,3 +604,43 @@ def test_heavy_videos_switch_to_lighter_copies(app, window, clips, tmp_path):
     assert tile.proxy_path and tile.player.path == tile.proxy_path
     assert tile.paused and abs(tile.player.time_pos - 1.0) < 0.1  # same moment
     assert tile.entry.path == str(clips / "c0.mp4")  # playlists keep the original
+
+
+def test_recent_playlist_replaces_open_videos(app, window, clips, tmp_path, monkeypatch):
+    from mosaicplayer.playlist import Entry, Playlist, read_gpls, write_gpls
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    old, new, saved = tmp_path / "old.gpls", tmp_path / "new.gpls", tmp_path / "saved.gpls"
+    write_gpls(old, Playlist([Entry(str(clips / "c0.mp4"))], {}))
+    write_gpls(new, Playlist([Entry(str(clips / "c3.mp4"))], {}))
+
+    def names(entries):
+        return [os.path.basename(e.path) for e in entries]
+
+    def open_recent(answer, save_as=""):
+        monkeypatch.setattr(QMessageBox, "exec", lambda self: answer)
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(save_as), ""))
+        window.close_all()
+        window.load([str(old)])
+        window.load([str(clips / "c1.mp4")])
+        window.cfg.recent_files = [str(new)]
+        window._fill_recent()
+        window.recent_menu.actions()[0].trigger()
+        pump(app, 0.3)
+        return names(window.canvas.entries())
+
+    assert open_recent(QMessageBox.Cancel) == ["c0.mp4", "c1.mp4"]
+    assert open_recent(QMessageBox.Discard) == ["c3.mp4"]
+    assert names(read_gpls(old).entries) == ["c0.mp4"]
+    assert window._playlist_path == str(new)
+    assert open_recent(QMessageBox.Save) == ["c3.mp4"]
+    assert names(read_gpls(old).entries) == ["c0.mp4", "c1.mp4"]
+
+    # Never saved before: Save asks where, and cancelling that keeps the videos.
+    for target, expected in (("", ["c1.mp4"]), (saved, ["c3.mp4"])):
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, t=target: (str(t), ""))
+        window.close_all()
+        window.load([str(clips / "c1.mp4")])
+        window.open_playlist_path(str(new))
+        assert names(window.canvas.entries()) == expected
+    assert names(read_gpls(saved).entries) == ["c1.mp4"]
