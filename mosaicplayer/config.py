@@ -102,6 +102,7 @@ class Config:
     hide_cursor_ms: int = 2500
     stay_on_top: bool = False
     show_menubar: bool = True
+    show_controls: bool = False  # the bar under the videos that controls all of them
     start_fullscreen: bool = False
     background: str = "#000000"
 

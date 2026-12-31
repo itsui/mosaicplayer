@@ -9,7 +9,7 @@ import socket
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSocketNotifier, QTimer
+from PySide6.QtCore import QPoint, QSocketNotifier, Qt, QTimer
 from PySide6.QtGui import QIcon, QSurfaceFormat
 from PySide6.QtWidgets import QApplication
 
@@ -99,6 +99,9 @@ def build_parser():
     parser.add_argument("inputs", nargs="*", help="video files, folders or .gpls/.m3u playlists")
     parser.add_argument("--layout", choices=list(LAYOUT_MODES), help="packing mode")
     parser.add_argument("--decoder", choices=list(DECODER_MODES), help="decoder mode")
+    parser.add_argument("--new-window", action="store_true",
+                        help="open another window instead of adding to the open one")
+    parser.add_argument("--moved-video", metavar="JSON", help=argparse.SUPPRESS)
     parser.add_argument("--gap", type=int, help="pixels between tiles")
     parser.add_argument("--no-crop", action="store_true", help="never crop videos to fill gaps")
     parser.add_argument("--crop", type=float, metavar="PERCENT",
@@ -224,7 +227,11 @@ def run_app(app, args, instance=None):
     close_on_signals(app, win)
     # However the app quits, stop the players and render threads first.
     app.aboutToQuit.connect(win.canvas.shutdown)
-    if args.fullscreen or cfg.start_fullscreen:
+    if args.new_window:
+        # Opens with the last window's place: don't cover that one exactly.
+        win.setWindowState(win.windowState() & ~(Qt.WindowMaximized | Qt.WindowFullScreen))
+        win.move(win.pos() + QPoint(48, 48))
+    if args.fullscreen or (cfg.start_fullscreen and not args.new_window):
         win.toggle_fullscreen()
     else:
         win.show()
@@ -236,8 +243,25 @@ def run_app(app, args, instance=None):
             for name, value in overrides.items():
                 setattr(cfg, name, value)
             win._settings_changed()
-    if instance and instance.primary and instance.listen(win.open_from_other_launch):
+    if args.moved_video:
+        from .windows import entry_from_json
+        if entry := entry_from_json(args.moved_video):
+            win.canvas.add_entries([entry])
+    if instance:
         app.aboutToQuit.connect(instance.close)
+
+        def take_over():
+            """The first window receives later launches and saves the session;
+            when it's gone, one that is still open does."""
+            win.saves_session = instance.claim()
+            if win.saves_session:
+                instance.listen(win.open_from_other_launch)
+                other_windows.stop()
+
+        other_windows = QTimer(win, interval=3000)
+        other_windows.timeout.connect(take_over)
+        other_windows.start()
+        take_over()
 
     if args.quit_after:
         QTimer.singleShot(int(max(args.quit_after - 10, 1) * 1000), win.canvas.tile_fps)

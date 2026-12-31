@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import logging.handlers
+import os
 import re
 import sys
 import urllib.request
@@ -63,3 +64,15 @@ def latest_release(timeout=8.0) -> tuple[str, str] | None:
     if _version_tuple(tag) > _version_tuple(__version__):
         return tag.lstrip("v"), str(data.get("html_url") or RELEASES_PAGE)
     return None
+
+
+def system_env() -> dict:
+    """Environment for starting other programs: a packaged build points the library
+    path at its own copies, which can stop them from starting."""
+    env = dict(os.environ)
+    if getattr(sys, "frozen", False) and sys.platform != "win32":
+        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        env.pop("LD_LIBRARY_PATH", None)
+        if original:
+            env["LD_LIBRARY_PATH"] = original
+    return env

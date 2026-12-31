@@ -112,6 +112,8 @@ Right-click anywhere for all options.
 | Ctrl+O, Ctrl+Shift+O, Ctrl+U, Ctrl+L | open videos, folder, web address, playlist |
 | Ctrl+N, Ctrl+S, Ctrl+Shift+S | new, save playlist, save as |
 | Ctrl+Shift+L | open last session |
+| P | control bar for all videos: move them all to the same part of their length |
+| Ctrl+Shift+N | new window (drag a video out of one window onto another to move it) |
 | Ctrl+, , F1 | settings, help |
 
 </details>
@@ -144,7 +146,8 @@ them play at once, arranged to fill the screen.
 ### Can I make a video wall or video mosaic for a second screen?
 
 Yes. Move the window to that screen and press **F** for fullscreen. **T**
-keeps it on top of other windows.
+keeps it on top of other windows. For one mosaic per screen, open more windows
+with **Ctrl+Shift+N** and drag videos from one to another.
 
 ### Does it work with vertical videos (phone, TikTok, Shorts, Reels)?
 

@@ -644,3 +644,122 @@ def test_recent_playlist_replaces_open_videos(app, window, clips, tmp_path, monk
         window.open_playlist_path(str(new))
         assert names(window.canvas.entries()) == expected
     assert names(read_gpls(saved).entries) == ["c1.mp4"]
+
+
+def test_control_bar_moves_all_videos_proportionally(app, window, tmp_path):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    paths = []
+    for seconds in (2, 6, 12):
+        paths.append(tmp_path / f"{seconds}.mp4")
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        f"testsrc2=size=320x180:rate=25:duration={seconds}", "-c:v", "libx264",
+                        "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(paths[-1])], check=True)
+    c, bar = window.canvas, window.controls
+    assert not bar.isVisible()  # only when turned on
+    height = c.height()
+    window.controls_action.trigger()
+    pump(app, 0.2)
+    assert window.cfg.show_controls and bar.isVisible() and c.height() == height - bar.height()
+    window.load(paths)
+    pump(app, 2.0)
+
+    QTest.mouseClick(bar.play, Qt.LeftButton)
+    assert c.all_paused() and bar.play.icon_name == "play"
+    width, y = bar.seek.width(), bar.seek.height() // 2
+    for part in (0.5, 0.25):
+        x = round(bar.seek.MARGIN + (width - 2 * bar.seek.MARGIN) * part)
+        QTest.mousePress(bar.seek, Qt.LeftButton, Qt.NoModifier, QPoint(width // 3, y))
+        QTest.mouseMove(bar.seek, QPoint(x, y))
+        QTest.mouseRelease(bar.seek, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+        pump(app, 0.8)
+        for t, seconds in zip(c.tiles, (2, 6, 12)):  # the same part of each one
+            assert abs(t.player.time_pos - seconds * part) < 0.1, (part, seconds)
+        assert abs(bar.seek.fraction - part) < 0.02
+    assert bar.time.text() == "0:03 / 0:12"  # the longest one's
+
+    # With one video focused, the bar is for that one.
+    c.set_solo(c.tiles[0])
+    pump(app, 0.4)
+    bar.seek.moved.emit(0.75, True)
+    pump(app, 0.6)
+    assert abs(c.tiles[0].player.time_pos - 1.5) < 0.1
+    assert abs(c.tiles[2].player.time_pos - 3.0) < 0.1
+    c.set_solo(None)
+
+    QTest.mouseClick(bar.mute, Qt.LeftButton)
+    assert not any(t.entry.muted for t in c.tiles) and bar.mute.icon_name == "sound"
+    QTest.mouseClick(bar.mute, Qt.LeftButton)
+    assert all(t.entry.muted for t in c.tiles) and bar.mute.icon_name == "muted"
+    window.controls_action.trigger()
+    assert not bar.isVisible()
+
+
+def test_videos_move_between_windows(app, window, clips, tmp_path, monkeypatch):
+    import json
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QDrag, QDropEvent
+    from mosaicplayer import window as window_module
+    from mosaicplayer.config import Config
+    from mosaicplayer.windows import VIDEO_MIME, entry_from_json, new_window_command
+    cfg = Config()
+    monkeypatch.setattr(cfg, "save", lambda: None)
+    other = window_module.MainWindow(cfg)
+    other.show()
+    try:
+        c = window.canvas
+        window.load([clips / "c0.mp4", clips / "c1.mp4", clips / "c2.mp4"])
+        pump(app, 1.5)
+        c.set_all_paused(True)
+        tile = c.tiles[0]
+        path = tile.entry.path
+        tile.seek_to(1.0, exact=True)
+        tile.set_speed(0.5)
+        pump(app, 0.5)
+
+        def exec_onto(target, source):
+            """QDrag.exec, with the mouse let go over ``target``."""
+            def run(drag, *_):
+                mime = drag.mimeData()
+                assert mime.formats() == [VIDEO_MIME]  # a file manager must not take the file
+                event = QDropEvent(QPointF(target.canvas.rect().center()), Qt.MoveAction, mime,
+                                   Qt.LeftButton, Qt.NoModifier)
+                monkeypatch.setattr(QDropEvent, "source", lambda self: source)
+                target.dropEvent(event)
+                return event.dropAction() if event.isAccepted() else Qt.IgnoreAction
+            return run
+
+        # Dropped nowhere: nothing happens.
+        monkeypatch.setattr(QDrag, "exec", lambda *_: Qt.IgnoreAction)
+        c._drag_out(tile)
+        assert len(c.tiles) == 3
+        # Back in its own window: it stays.
+        monkeypatch.setattr(QDrag, "exec", exec_onto(window, c))
+        c._press = (QPointF(0, 0), tile)
+        c._drag_out(tile)
+        assert len(c.tiles) == 3 and tile in c.tiles
+        # Onto another window: it moves there, as it was.
+        monkeypatch.setattr(QDrag, "exec", exec_onto(other, None))
+        c._drag_out(tile)
+        assert [t.entry.path for t in other.canvas.tiles] == [path]
+        assert len(c.tiles) == 2 and path not in [t.entry.path for t in c.tiles]
+        pump(app, 1.5)
+        moved = other.canvas.tiles[0]
+        assert moved.paused and moved.entry.rate == 0.5
+        assert abs(moved.player.time_pos - 1.0) < 0.1
+
+        # "Move to a new window" starts one with this video, and only then removes it.
+        started = []
+        monkeypatch.setattr(window_module, "open_new_window", lambda e: started.append(e) or False)
+        window.new_window(c.tiles[0])
+        assert len(c.tiles) == 2
+        monkeypatch.setattr(window_module, "open_new_window", lambda e: started.append(e) or True)
+        window.new_window(c.tiles[0])
+        assert len(c.tiles) == 1
+        command, _ = new_window_command(started[1])
+        assert "--new-window" in command
+        assert entry_from_json(command[-1]).path == started[1].path
+    finally:
+        other.close()
+    for bad in ("", "[]", "{}", '{"path": 3}', json.dumps({"path": str(tmp_path / "gone.mp4")})):
+        assert entry_from_json(bad) is None

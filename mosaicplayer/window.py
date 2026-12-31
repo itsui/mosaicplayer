@@ -11,17 +11,19 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (QDialog, QFileDialog, QInputDialog, QLabel, QMainWindow,
-                               QMenu, QMessageBox, QVBoxLayout)
+                               QMenu, QMessageBox, QVBoxLayout, QWidget)
 
 from . import __version__
 from .canvas import Canvas
 from .config import PLAYLIST_FIELDS, Config
+from .controlbar import ControlBar
 from .layout import BALANCE_MODES, LAYOUT_MODES
 from .playlist import (PLAYLIST_EXTENSIONS, Entry, Playlist, expand_inputs, is_video, local_path,
                        write_gpls)
 from .settings_dialog import RELOAD_FIELDS, SettingsDialog
 from .support import latest_release, log_dir
 from .options import END_ACTIONS
+from .windows import VIDEO_MIME, entry_from_mime, open_new_window
 
 HELP = """<h3>MosaicPlayer keys</h3><table cellspacing=4>
 <tr><td><b>Space</b></td><td>pause / play all</td><td><b>Click</b></td><td>pause one</td></tr>
@@ -38,12 +40,14 @@ HELP = """<h3>MosaicPlayer keys</h3><table cellspacing=4>
 <tr><td><b>N</b></td><td>random video from the same folder</td><td><b>S</b></td><td>random positions for all</td></tr>
 <tr><td><b>Y</b></td><td>sync all to hovered video's time</td><td><b>Home</b></td><td>restart all</td></tr>
 <tr><td><b>F</b>, <b>F11</b></td><td>fullscreen</td><td><b>H</b></td><td>stats overlay</td></tr>
+<tr><td><b>P</b></td><td>control bar for all videos</td><td></td><td></td></tr>
 <tr><td><b>T</b></td><td>stay on top</td><td><b>Ctrl+M</b></td><td>show / hide the menu bar</td></tr>
 <tr><td><b>Ctrl+O</b></td><td>open videos</td><td><b>Ctrl+Shift+O</b></td><td>add folder (with subfolders)</td></tr>
 <tr><td><b>Ctrl+L</b></td><td>open playlist</td><td><b>Ctrl+U</b></td><td>open URL</td></tr>
 <tr><td><b>Ctrl+Shift+L</b></td><td>open last session</td><td></td><td></td></tr>
 <tr><td><b>Ctrl+S</b></td><td>save playlist</td><td><b>Ctrl+Shift+S</b></td><td>save playlist as</td></tr>
 <tr><td><b>Ctrl+N</b>, <b>Ctrl+W</b></td><td>new: clear all videos</td><td><b>Ctrl+Q</b></td><td>quit</td></tr>
+<tr><td><b>Ctrl+Shift+N</b></td><td>new window</td><td><b>Drag</b> out of the window</td><td>move the video to another MosaicPlayer window</td></tr>
 <tr><td><b>Ctrl+,</b></td><td>settings</td><td><b>F1</b>, <b>?</b></td><td>this help</td></tr>
 </table>"""
 
@@ -76,9 +80,18 @@ class MainWindow(QMainWindow):
         self._before_fullscreen = (None, False)  # geometry, was maximized
         self._syncing_menus = False  # True while menus are updated from the settings
         self.confirm_many = True  # ask before adding more than MANY_VIDEOS
+        self.saves_session = True  # only one of several open windows does
 
         self.canvas = Canvas(config, self)
-        self.setCentralWidget(self.canvas)
+        self.controls = ControlBar(self.canvas, self.toggle_mute_all)
+        self.controls.hide()
+        central = QWidget()
+        column = QVBoxLayout(central)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self.canvas, 1)
+        column.addWidget(self.controls)
+        self.setCentralWidget(central)
         self.canvas.tiles_changed.connect(self._update_title)
         self.canvas.message.connect(self.toast)
 
@@ -146,6 +159,7 @@ class MainWindow(QMainWindow):
 
         m = self.file_menu = bar.addMenu("&File")
         self._act(m, "New (clear all videos)", self.close_all, ["Ctrl+N"])
+        self._act(m, "New window", self.new_window, ["Ctrl+Shift+N"])
         m.addSeparator()
         self._act(m, "Open videos…", self.open_files, ["Ctrl+O"])
         self._act(m, "Add folder (with subfolders)…", self.open_folder, ["Ctrl+Shift+O"])
@@ -234,6 +248,8 @@ class MainWindow(QMainWindow):
                                     checkable=True, checked=self.cfg.stay_on_top)
         self.menubar_action = self._act(m, "Show menu bar", self.set_menubar, ["Ctrl+M"],
                                         checkable=True, checked=self.cfg.show_menubar)
+        self.controls_action = self._act(m, "Control bar for all videos", self.set_controls, ["P"],
+                                         checkable=True, checked=self.cfg.show_controls)
         self._act(m, "Stats overlay", self.set_hud, ["H"], checkable=True)
         titles = m.addMenu("Titles")
         group = QActionGroup(self)
@@ -300,6 +316,7 @@ class MainWindow(QMainWindow):
             volume = menu.addMenu("Volume")
             for v in (0.25, 0.5, 0.75, 1.0, 1.25):
                 volume.addAction(f"{int(v * 100)}%", lambda v=v: tile.set_volume(v))
+            menu.addAction("Move to a new window", lambda: self.new_window(tile))
             menu.addAction("Focus" if c.solo is None else "Show all",
                            lambda: c.set_solo(None if c.solo else tile))
             menu.addAction("Copy file path", lambda: _copy(tile.entry.path))
@@ -457,7 +474,7 @@ class MainWindow(QMainWindow):
 
     def save_session(self):
         """Save the open videos as the last session (an empty window keeps the old one)."""
-        if not self.canvas.tiles:
+        if not self.canvas.tiles or not self.saves_session:
             return
         try:
             self._session_path().parent.mkdir(parents=True, exist_ok=True)
@@ -504,15 +521,41 @@ class MainWindow(QMainWindow):
     # --- drag and drop ------------------------------------------------------
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
+        if event.mimeData().hasUrls() or event.mimeData().hasFormat(VIDEO_MIME):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
+        if event.mimeData().hasFormat(VIDEO_MIME):
+            self._drop_video(event)
+            return
         paths = [u.toLocalFile() or u.toString() for u in event.mimeData().urls()]
         paths = [p for p in paths if Path(p).is_dir() or is_video(p)
                  or Path(p).suffix.lower() in PLAYLIST_EXTENSIONS or "://" in p]
         if paths:
             self.load(paths)
+
+    def _drop_video(self, event):
+        """A video dragged out of a MosaicPlayer window, this one or another."""
+        if event.source() is self.canvas:
+            self.canvas.drop_back(self.canvas.mapFrom(self, event.position()))
+            event.acceptProposedAction()
+            return
+        entry = entry_from_mime(event.mimeData())
+        if entry is None:
+            event.ignore()  # the other window keeps it
+            return
+        event.setDropAction(Qt.MoveAction)
+        event.accept()
+        self.canvas.add_entries([entry])
+
+    def new_window(self, tile=None):
+        """Open another MosaicPlayer window; ``tile``'s video moves to it if given."""
+        if tile:
+            tile.snapshot_position()
+        if not open_new_window(tile.entry if tile else None):
+            self.toast("Could not open a new window")
+        elif tile:
+            self.canvas.remove_tile(tile)
 
     def open_from_other_launch(self, paths: list[str]):
         """Videos given to a second launch: add them here (none: just come to the front)."""
@@ -583,6 +626,8 @@ class MainWindow(QMainWindow):
     def _apply_window_config(self):
         self.menuBar().setVisible(self.cfg.show_menubar and not self.isFullScreen())
         self.menubar_action.setChecked(self.cfg.show_menubar)
+        self.controls.setVisible(self.cfg.show_controls)
+        self.controls_action.setChecked(self.cfg.show_controls)
         on_top = bool(self.windowFlags() & Qt.WindowStaysOnTopHint)
         if on_top != self.cfg.stay_on_top:
             visible = self.isVisible()
@@ -676,6 +721,11 @@ class MainWindow(QMainWindow):
         if not on:
             self.toast("Menu bar hidden: right-click or Ctrl+M brings it back")
 
+    def set_controls(self, on: bool):
+        self.cfg.show_controls = on
+        self.cfg.save()
+        self._apply_window_config()
+
     def set_hud(self, on: bool):
         self.canvas.set_hud(on)
 
@@ -753,7 +803,8 @@ class MainWindow(QMainWindow):
         self._toast.setText(text)
         self._toast.adjustSize()
         self._toast.move((self.width() - self._toast.width()) // 2,
-                         self.height() - self._toast.height() - 40)
+                         self.height() - self._toast.height() - 40
+                         - (self.controls.height() if self.controls.isVisible() else 0))
         self._toast.show()
         self._toast.raise_()
         self._toast_timer.start(ms)
@@ -779,7 +830,8 @@ class MainWindow(QMainWindow):
         # Saved while fullscreen, the next start would open fullscreen too
         # (whatever the "start fullscreen" setting says): keep the window's size.
         geometry = self._before_fullscreen[0] if self.isFullScreen() else None
-        self._store.setValue("geometry", geometry or self.saveGeometry())
+        if self.saves_session:  # not from an extra window
+            self._store.setValue("geometry", geometry or self.saveGeometry())
         self.cfg.save()
         self._session_autosave.stop()
         self.save_session()

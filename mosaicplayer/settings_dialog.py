@@ -130,6 +130,7 @@ class SettingsDialog(QDialog):
                                     value=c.hide_cursor_ms, suffix=" ms", specialValueText="never")
         self.on_top = QCheckBox("Keep window on top", checked=c.stay_on_top)
         self.menubar = QCheckBox("Show menu bar (right-click or Ctrl+M when hidden)", checked=c.show_menubar)
+        self.controls = QCheckBox("Show a control bar for all videos (P)", checked=c.show_controls)
         self.start_fs = QCheckBox("Start in fullscreen", checked=c.start_fullscreen)
         self._background = QColor(c.background)
         self.bg_button = QPushButton()
@@ -141,6 +142,7 @@ class SettingsDialog(QDialog):
         form.addRow("Background", self.bg_button)
         form.addRow(self.on_top)
         form.addRow(self.menubar)
+        form.addRow(self.controls)
         form.addRow(self.start_fs)
         tabs.addTab(_page(form), "Interface")
 
@@ -200,7 +202,8 @@ class SettingsDialog(QDialog):
             spin.setValue(value)
         for check, value in ((self.start_muted, d.start_muted), (self.start_random, d.start_random),
                              (self.pause_min, d.pause_when_minimized), (self.on_top, d.stay_on_top),
-                             (self.menubar, d.show_menubar), (self.start_fs, d.start_fullscreen),
+                             (self.menubar, d.show_menubar), (self.controls, d.show_controls),
+                             (self.start_fs, d.start_fullscreen),
                              (self.save_positions, d.save_positions),
                              (self.save_paused, d.save_paused), (self.proxies, d.proxies)):
             check.setChecked(value)
@@ -235,6 +238,7 @@ class SettingsDialog(QDialog):
             hide_cursor_ms=self.hide_cursor.value(),
             stay_on_top=self.on_top.isChecked(),
             show_menubar=self.menubar.isChecked(),
+            show_controls=self.controls.isChecked(),
             start_fullscreen=self.start_fs.isChecked(),
             background=self._background.name(),
             save_positions=self.save_positions.isChecked(),

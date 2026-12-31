@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Control bar for all videos (View menu, or P; off at first): play or pause,
+  restart, mute, and a seek bar that moves every video to the same part of its
+  own length, so halfway is halfway through each one. Asked for by @bai-yongfei.
+- Several windows, for example one per monitor: File > New window
+  (Ctrl+Shift+N). Right-click a video > Move to a new window, or drag it out of
+  the window onto another MosaicPlayer window. It keeps its position, sound,
+  speed and size. Asked for by @bai-yongfei.
 - Opening a playlist (File > Open playlist, Recent playlists, Open last session)
   while videos are open now asks whether to save the current ones, then replaces
   them. Before, answering No to its question added the playlist to the open

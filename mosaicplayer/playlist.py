@@ -57,6 +57,21 @@ class Entry:
             params["gm_size_weight"] = round(self.size_weight, 3)
         return params
 
+    @classmethod
+    def from_gpls_params(cls, path: str, params: dict) -> "Entry":
+        vp = dict(params)
+        return cls(
+            path=path,
+            muted=bool(vp.pop("is_muted", True)),
+            paused=bool(vp.pop("is_paused", False)),
+            volume=_number(vp.pop("volume", 1.0), 1.0, 0.0, 1.5),
+            rate=_number(vp.pop("rate", 1.0), 1.0, 0.1, 8.0),
+            start_random=bool(vp.pop("is_start_random", False)),
+            position=_number(vp.pop("current_position", 0), 0.0, 0.0, 1e12) / 1000,
+            size_weight=_number(vp.pop("gm_size_weight", 1.0), 1.0, MIN_WEIGHT, MAX_WEIGHT),
+            extra=vp,
+        )
+
 
 @dataclass
 class Playlist:
@@ -130,20 +145,9 @@ def read_gpls(path: str | os.PathLike) -> Playlist:
     base = Path(path).resolve().parent
     entries = []
     for idx, uri in enumerate(uris):
-        vp = dict(video_params.get(idx, {}))
         if "://" not in uri and not Path(uri).is_absolute():
             uri = str((base / uri).resolve())  # relative to the playlist (GridPlayer #109)
-        entries.append(Entry(
-            path=uri,
-            muted=bool(vp.pop("is_muted", True)),
-            paused=bool(vp.pop("is_paused", False)),
-            volume=_number(vp.pop("volume", 1.0), 1.0, 0.0, 1.5),
-            rate=_number(vp.pop("rate", 1.0), 1.0, 0.1, 8.0),
-            start_random=bool(vp.pop("is_start_random", False)),
-            position=_number(vp.pop("current_position", 0), 0.0, 0.0, 1e12) / 1000,
-            size_weight=_number(vp.pop("gm_size_weight", 1.0), 1.0, MIN_WEIGHT, MAX_WEIGHT),
-            extra=vp,
-        ))
+        entries.append(Entry.from_gpls_params(uri, video_params.get(idx, {})))
     return Playlist(entries, params)
 
 

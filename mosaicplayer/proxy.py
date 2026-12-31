@@ -21,6 +21,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QStandardPaths, Signal
 
+from .support import system_env
+
 log = logging.getLogger(__name__)
 
 CACHE_VERSION = 1  # bump when the copies' settings change, so old ones are remade
@@ -189,7 +191,7 @@ class ProxyMaker(QObject):
         if self._encoders is None:
             try:
                 out = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True,
-                                     text=True, timeout=10, env=_system_env(),
+                                     text=True, timeout=10, env=system_env(),
                                      **_no_window()).stdout
             except (OSError, subprocess.SubprocessError):
                 out = ""
@@ -213,7 +215,7 @@ class ProxyMaker(QObject):
         proc.setProgram(cmd[0])
         proc.setArguments(cmd[1:])
         env = QProcessEnvironment()
-        for key, value in _system_env().items():
+        for key, value in system_env().items():
             env.insert(key, value)
         proc.setProcessEnvironment(env)
         proc.readyReadStandardOutput.connect(lambda j=job: self._on_output(j))
@@ -280,15 +282,3 @@ def _no_window() -> dict:
     if sys.platform == "win32":
         return {"creationflags": subprocess.CREATE_NO_WINDOW}
     return {}
-
-
-def _system_env() -> dict:
-    """Environment for the system's ffmpeg: a packaged build points the library
-    path at its own copies, which can stop other programs from starting."""
-    env = dict(os.environ)
-    if getattr(sys, "frozen", False) and sys.platform != "win32":
-        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
-        env.pop("LD_LIBRARY_PATH", None)
-        if original:
-            env["LD_LIBRARY_PATH"] = original
-    return env

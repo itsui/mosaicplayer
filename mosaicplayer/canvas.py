@@ -14,7 +14,8 @@ import threading
 import time
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QOpenGLContext, QPainter, QPen
+from PySide6.QtGui import (QColor, QDrag, QFont, QFontMetrics, QImage, QOpenGLContext, QPainter,
+                           QPen, QPixmap)
 from PySide6.QtOpenGL import QOpenGLTextureBlitter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
@@ -26,6 +27,7 @@ from .render import Fence, RenderPool, sync_functions
 from .options import NEXT, RANDOM
 from .proxy import ProxyMaker
 from .tile import DecoderPolicy, Tile
+from .windows import video_mime
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +68,8 @@ class Canvas(QOpenGLWidget):
         self._frame_times: list[float] = []
         self._press: tuple[QPointF, Tile] | None = None
         self._dragging = False
+        self._dragged_out: Tile | None = None  # being dragged to another window
+        self._dropped_back = False
         self._scrub: Tile | None = None  # tile whose seek bar is being dragged
         self._scrub_time = 0.0
         self._mouse = QPointF(-1, -1)
@@ -669,6 +673,9 @@ class Canvas(QOpenGLWidget):
         if self._press and not self._dragging:
             if (pos - self._press[0]).manhattanLength() > DRAG_THRESHOLD_PX:
                 self._dragging = True
+        if self._dragging and not self.rect().contains(pos.toPoint()):
+            self._drag_out(self._press[1])
+            return
         if self._dragging:
             self.setCursor(Qt.ClosedHandCursor)
         tile = self.tile_at(pos)
@@ -676,6 +683,45 @@ class Canvas(QOpenGLWidget):
             self.hovered = tile
             self.update()
         self._sync_overlay_timer()
+
+    def _drag_out(self, tile: Tile):
+        """The drag left the window: carry on as one that other windows can take."""
+        self._press, self._dragging = None, False
+        self.unsetCursor()
+        tile.snapshot_position()
+        self._dragged_out, self._dropped_back = tile, False
+        drag = QDrag(self)
+        drag.setMimeData(video_mime(tile.entry))
+        drag.setPixmap(self._drag_label(tile.title))
+        taken = drag.exec(Qt.MoveAction) != Qt.IgnoreAction  # runs until the mouse is released
+        if taken and not self._dropped_back:
+            self.remove_tile(tile)  # it plays in the other window now
+        self._dragged_out = None
+        self.hovered = None
+        self.update()
+
+    def drop_back(self, pos: QPointF):
+        """The dragged-out video came back to its own window: the usual swap."""
+        self._dropped_back, tile = True, self._dragged_out
+        target = self.tile_at(pos)
+        if tile in self.tiles and target is not None and target is not tile:
+            self.swap(tile, target)
+
+    def _drag_label(self, text: str) -> QPixmap:
+        font = self._overlay_font()
+        metrics = QFontMetrics(font)
+        text = metrics.elidedText(text, Qt.ElideMiddle, 260)
+        dpr = self.devicePixelRatioF()
+        width, height = metrics.horizontalAdvance(text) + 20, metrics.height() + 12
+        pixmap = QPixmap(int(width * dpr), int(height * dpr))
+        pixmap.setDevicePixelRatio(dpr)
+        pixmap.fill(QColor(30, 30, 34))
+        p = QPainter(pixmap)
+        p.setFont(font)
+        p.setPen(QColor(235, 235, 235))
+        p.drawText(QRectF(0, 0, width, height), Qt.AlignCenter, text)
+        p.end()
+        return pixmap
 
     def leaveEvent(self, event):
         self._mouse = QPointF(-1, -1)
@@ -856,9 +902,21 @@ class Canvas(QOpenGLWidget):
             return
         tile.replace(random.choice(choices))
 
+    def active_tiles(self) -> list[Tile]:
+        """The videos that commands for "all" act on: only the focused one, if any."""
+        return [self.solo] if self.solo else list(self.tiles)
+
+    def seek_all_to(self, fraction: float, exact=False):
+        """Move every video to the same point of its own length (0.5 = halfway)."""
+        for t in self.active_tiles():
+            duration = t.progress()[1]
+            if duration > 0:  # live streams have no length
+                t.seek_to(fraction * duration, exact=exact)
+        self.update()
+
     def set_all_paused(self, paused: bool):
         # While one video is focused, the hidden ones stay paused regardless.
-        for t in [self.solo] if self.solo else self.tiles:
+        for t in self.active_tiles():
             t.set_paused(paused)
         self.update()
 
