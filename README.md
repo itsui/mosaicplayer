@@ -37,6 +37,10 @@ or at 60 fps.
   back to the exact same arrangement.
 - **Random start times** so similar videos don't play in sync, or **sync
   them all** to one video.
+- **One control bar for all videos** (press **P**): play, pause, mute, and a
+  seek bar that moves every video to the same part of its own length.
+- **Several windows,** for example one mosaic per monitor. Drag videos from one
+  window to another.
 - **Loop, next file in the folder, or a random file** when a video ends.
 - **Playlists** that remember positions, sizes and the layout. Opens
   GridPlayer `.gpls` and VLC `.m3u` playlists.
@@ -87,7 +91,12 @@ Prefer to run it from source? See the [technical notes](docs/TECHNICAL.md).
 2. Press **1–5** to switch layouts, **B** for equal or fill-the-screen sizes.
 3. Point at a video and press **+** or **−** to resize it, or drag it onto
    another to swap them.
-4. Press **Ctrl+S** to save everything as a playlist.
+4. Press **P** for a control bar that plays, pauses and moves all videos.
+5. Press **Ctrl+S** to save everything as a playlist.
+
+Opening a playlist from the *File* menu replaces the videos that are open, and
+asks first if you want to save them. Dropping videos or a playlist on the
+window, or opening them from your file manager, adds them.
 
 Right-click anywhere for all options.
 

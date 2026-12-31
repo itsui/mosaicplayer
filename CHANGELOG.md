@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - Control bar for all videos (View menu, or P; off at first): play or pause,
   restart, mute, and a seek bar that moves every video to the same part of its

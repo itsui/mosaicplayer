@@ -22,7 +22,8 @@ Command-line options apply to that run only (your saved settings stay as they
 were, unless you change the same setting in the app):
 `--layout {puzzle,rows,columns,grid,fixed-grid}`, `--decoder
 {auto,gpu-copy,gpu-zero-copy,cpu}`, `--gap PX`, `--crop PERCENT`, `--no-crop`,
-`--fullscreen`, `--debug`. Ctrl+C in the terminal closes it cleanly.
+`--fullscreen`, `--debug`. Without options, a second launch adds its videos to
+the open window; `--new-window` opens another one. Ctrl+C in the terminal closes it cleanly.
 
 ## What's different from GridPlayer
 
@@ -116,6 +117,15 @@ window or adding a video re-solves in well under a second. `R` reshuffles it, `C
 MaxRects-style bin packing doesn't fit this problem: tiles here are scalable,
 not fixed-size boxes.
 
+## Several windows
+
+*File → New window* starts another process, so windows don't slow each other
+down. A video moves between them (dragged, or *Move to a new window*) as a line
+of JSON with its path, position, sound, speed and size; the drag deliberately
+doesn't offer the file itself, or a file manager could move it. The first
+window receives later launches and saves the last session; when it closes, one
+that is still open takes over.
+
 ## Playlists and their settings
 
 Saving a playlist (Ctrl+S) also saves its layout: packing mode, tile sizes,
@@ -134,6 +144,9 @@ The settings live in the playlist's `#P:` line under `"mosaicplayer"`.
 GridPlayer opens these playlists normally, but drops that part if it saves
 them again.
 
+The open videos are also saved by themselves as `last-session.gpls`, next to
+the log file, for *File → Open last session*.
+
 ## Settings (Ctrl+,)
 
 - **Layout:** packing mode, gap, max crop, fixed grid size, puzzle tile sizes
@@ -143,9 +156,10 @@ them again.
   when minimised.
 - **Decoding:** auto / GPU copy / GPU zero-copy / CPU, GPU API (NVDEC, VA-API,
   Vulkan), GPU decode budget, max GPU videos, auto threshold, scaling quality,
-  render threads.
+  render threads, and lighter copies of heavy videos (off by default; made with
+  ffmpeg, kept in `~/.cache/mosaicplayer/proxies`, up to 30 GB).
 - **Interface:** titles (hover/always/never), hide mouse after, background
-  colour, stay on top, menu bar, start fullscreen.
+  colour, stay on top, menu bar, control bar for all videos, start fullscreen.
 - **Playlists:** save positions, save paused state, recent playlists.
 
 Stored in `~/.config/mosaicplayer/mosaicplayer.conf`.
@@ -177,6 +191,10 @@ mosaicplayer/
   render.py           render worker threads (shared GL contexts, double buffers)
   canvas.py           the OpenGL video wall: layout, compositing, mouse
   window.py           menus, shortcuts, drag and drop, open/save
+  controlbar.py       the control bar for all videos
+  windows.py          opening more windows, moving videos between them
+  instance.py         a second launch adds its videos to the open window
+  proxy.py            lighter copies of heavy videos
   icons/              app icon in the sizes the menu and taskbar use
   settings_dialog.py  the settings window
   config.py           persisted settings
@@ -190,7 +208,7 @@ and ffmpeg) and keep their settings in a temporary folder.
 
 ## Building the downloads
 
-Push a version tag (`git tag v0.3.0 && git push origin v0.3.0`): GitHub
+Push a version tag (`git tag v0.5.0 && git push origin v0.5.0`): GitHub
 Actions builds the Windows installer, the portable zip and the AppImage, and
 attaches them to a draft release to check before publishing. Locally:
 `packaging/linux/build-appimage.sh` on Linux; on Windows see
