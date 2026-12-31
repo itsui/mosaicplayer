@@ -137,7 +137,7 @@ def test_full_session(app, window, clips, tmp_path):
     assert len(c.tiles) == 6
 
 
-def test_focus_mode_and_merged_playlists(app, window, clips, tmp_path):
+def test_focus_mode_and_playlist_with_videos(app, window, clips, tmp_path):
     from mosaicplayer.playlist import Entry, Playlist, write_gpls
     c = window.canvas
     window.load([clips])
@@ -152,12 +152,13 @@ def test_focus_mode_and_merged_playlists(app, window, clips, tmp_path):
     c.set_solo(None)
     pump(app, 0.3)
     assert not any(t.paused for t in c.tiles)
-    # Adding a playlist to videos already open must not make it the save target.
+    # A playlist opened together with other videos must not become the save target.
     extra = tmp_path / "extra.gpls"
     write_gpls(extra, Playlist([Entry(str(next(clips.iterdir())))]))
-    window.load([str(extra)])
+    window.close_all()
+    window.load([str(extra), str(clips)])
     pump(app, 0.5)
-    assert window._playlist_path is None
+    assert len(c.tiles) == 7 and window._playlist_path is None
 
 
 def test_removed_tile_is_gone_at_once(app, window, clips):
@@ -641,9 +642,52 @@ def test_recent_playlist_replaces_open_videos(app, window, clips, tmp_path, monk
         monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, t=target: (str(t), ""))
         window.close_all()
         window.load([str(clips / "c1.mp4")])
-        window.open_playlist_path(str(new))
+        window.load([str(new)])
         assert names(window.canvas.entries()) == expected
     assert names(read_gpls(saved).entries) == ["c1.mp4"]
+
+
+def test_playlist_replaces_however_it_is_opened(app, window, clips, tmp_path, monkeypatch):
+    """Dropped, from the file manager or with Ctrl+O: never mixed into the open videos."""
+    from mosaicplayer.playlist import Entry, Playlist, write_gpls
+    from PySide6.QtCore import QMimeData, QPointF, QUrl
+    from PySide6.QtGui import QDropEvent
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    new, broken = tmp_path / "new.gpls", tmp_path / "broken.gpls"
+    write_gpls(new, Playlist([Entry(str(clips / "c3.mp4"))], {}))
+    broken.write_bytes(b"\xff\xfe\x00")
+    asked = []
+    answer = QMessageBox.Discard
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: asked.append(1) or answer)
+
+    def drop(path):
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(path))])
+        window.dropEvent(QDropEvent(QPointF(50, 50), Qt.CopyAction, mime, Qt.LeftButton,
+                                    Qt.NoModifier))
+
+    def ctrl_o(path):
+        monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a: ([str(path)], ""))
+        window.open_files()
+
+    def opened(how, path):
+        asked.clear()
+        window.close_all()
+        window.load([str(clips / "c0.mp4")])
+        how(path)
+        pump(app, 0.3)
+        return [os.path.basename(e.path) for e in window.canvas.entries()]
+
+    for how in (drop, ctrl_o, lambda path: window.open_from_other_launch([str(path)])):
+        answer = QMessageBox.Discard
+        assert opened(how, new) == ["c3.mp4"] and len(asked) == 1
+        assert window._playlist_path == str(new)
+        answer = QMessageBox.Cancel
+        assert opened(how, new) == ["c0.mp4"] and len(asked) == 1
+        # Videos are still added, and a playlist that can't be read closes nothing.
+        assert opened(how, clips / "c1.mp4") == ["c0.mp4", "c1.mp4"] and not asked
+        assert opened(how, broken) == ["c0.mp4"] and not asked
 
 
 def test_control_bar_moves_all_videos_proportionally(app, window, tmp_path):

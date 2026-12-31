@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A playlist now always replaces the open videos, after asking whether to save
+  them: also when it is dropped on the window, opened from the file manager or
+  chosen with Ctrl+O. Before, those three added it to the open videos. Videos
+  and folders are still added. A playlist that can't be read closes nothing.
+
 ## 0.5.0
 
 - Control bar for all videos (View menu, or P; off at first): play or pause,

@@ -94,9 +94,9 @@ Prefer to run it from source? See the [technical notes](docs/TECHNICAL.md).
 4. Press **P** for a control bar that plays, pauses and moves all videos.
 5. Press **Ctrl+S** to save everything as a playlist.
 
-Opening a playlist from the *File* menu replaces the videos that are open, and
-asks first if you want to save them. Dropping videos or a playlist on the
-window, or opening them from your file manager, adds them.
+Opening a playlist replaces the videos that are open, and asks first if you
+want to save them. Opening videos or folders adds them. It works the same from
+the menus, from your file manager, or by dropping them on the window.
 
 Right-click anywhere for all options.
 

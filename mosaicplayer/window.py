@@ -282,7 +282,7 @@ class MainWindow(QMainWindow):
         if not recent:
             self.recent_menu.addAction("(none)").setEnabled(False)
         for path in recent:
-            self.recent_menu.addAction(Path(path).name, lambda p=path: self.open_playlist_path(p))
+            self.recent_menu.addAction(Path(path).name, lambda p=path: self.load([p]))
         if recent:
             self.recent_menu.addSeparator()
             self.recent_menu.addAction("Clear list", self._clear_recent)
@@ -330,8 +330,10 @@ class MainWindow(QMainWindow):
     # --- open / save --------------------------------------------------------
 
     def load(self, inputs, remember=True):
-        was_empty = not self.canvas.tiles
+        """Open videos, folders and playlists. Videos are added to the open ones;
+        a playlist replaces them, after offering to save them."""
         playlists = []
+        playlist_params: dict = {}
         entries: list[Entry] = []
         failed = []
         for item in inputs:
@@ -343,8 +345,7 @@ class MainWindow(QMainWindow):
             is_playlist = Path(str(item)).suffix.lower() in PLAYLIST_EXTENSIONS
             if is_playlist:
                 playlists.append(str(item))
-                if params and was_empty:
-                    self._playlist_params = params
+                playlist_params = playlist_params or params
             else:
                 for e in found:
                     e.muted = self.cfg.start_muted
@@ -356,13 +357,22 @@ class MainWindow(QMainWindow):
             if not failed:
                 self.toast("No videos found")
             return
-        entries = self._confirm_many(entries)
+        # Nothing is closed until the playlist was read and every question answered.
+        replaces = bool(playlists and self.canvas.tiles)
+        entries = self._confirm_many(entries, 0 if replaces else len(self.canvas.tiles))
         if not entries:
             return
-        opened_alone = was_empty and len(playlists) == 1 and len(inputs) == 1
+        if replaces:
+            if not self._offer_save():
+                return
+            # Also forgets the old playlist's file, so Ctrl+S can't overwrite it.
+            self.close_all()
+        if playlist_params:
+            self._playlist_params = playlist_params
+        opened_alone = len(playlists) == 1 and len(inputs) == 1
         for path in playlists if remember else ():
             # Ctrl+S saves back to a playlist only when it was opened on its own;
-            # after merging it into other videos it would overwrite it with more.
+            # opened together with other videos it would overwrite it with more.
             self._remember_playlist(path, save_target=opened_alone)
         if opened_alone:
             # The playlist's own layout settings, on top of the defaults (a
@@ -375,16 +385,16 @@ class MainWindow(QMainWindow):
             self._settings_changed()
         self.canvas.add_entries(entries)
 
-    def _confirm_many(self, entries: list[Entry]) -> list[Entry]:
+    def _confirm_many(self, entries: list[Entry], already_open: int = 0) -> list[Entry]:
         """Ask before starting a very large number of players at once."""
-        total = len(entries) + len(self.canvas.tiles)
+        total = len(entries) + already_open
         if total <= MANY_VIDEOS or not self.confirm_many:
             return entries
         box = QMessageBox(self)
         box.setWindowTitle("Add videos")
         box.setText(f"This adds {len(entries)} videos ({total} in total). Every video is a "
                     f"separate player; more than about {MANY_VIDEOS} can overload the computer.")
-        room = max(MANY_VIDEOS - len(self.canvas.tiles), 0)
+        room = max(MANY_VIDEOS - already_open, 0)
         add_all = box.addButton(f"Add all {len(entries)}", QMessageBox.AcceptRole)
         add_some = box.addButton(f"Add {room} at random", QMessageBox.AcceptRole) if room else None
         box.addButton(QMessageBox.Cancel)
@@ -429,16 +439,7 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Open playlist", self._last_dir(),
                                               PLAYLIST_FILTER)
         if path:
-            self.open_playlist_path(path)
-
-    def open_playlist_path(self, path: str, remember=True):
-        """Open a playlist in place of the open videos, offering to save those first."""
-        if self.canvas.tiles:
-            if not self._offer_save():
-                return
-            # Also forgets the old playlist's file, so Ctrl+S can't overwrite it.
-            self.close_all()
-        self.load([path], remember=remember)
+            self.load([path])
 
     def _offer_save(self) -> bool:
         """Ask whether to save the open videos; False means keep them open."""
@@ -470,7 +471,7 @@ class MainWindow(QMainWindow):
             self.toast(f"Could not open the last session: {e}", 6000)
             return
         # Not a recent playlist, and Ctrl+S asks where to save it.
-        self.open_playlist_path(str(session), remember=False)
+        self.load([str(session)], remember=False)
 
     def save_session(self):
         """Save the open videos as the last session (an empty window keeps the old one)."""
@@ -532,7 +533,8 @@ class MainWindow(QMainWindow):
         paths = [p for p in paths if Path(p).is_dir() or is_video(p)
                  or Path(p).suffix.lower() in PLAYLIST_EXTENSIONS or "://" in p]
         if paths:
-            self.load(paths)
+            # After the drop ends: a question here would freeze the file manager.
+            QTimer.singleShot(0, lambda: self.load(paths))
 
     def _drop_video(self, event):
         """A video dragged out of a MosaicPlayer window, this one or another."""
@@ -558,7 +560,7 @@ class MainWindow(QMainWindow):
             self.canvas.remove_tile(tile)
 
     def open_from_other_launch(self, paths: list[str]):
-        """Videos given to a second launch: add them here (none: just come to the front)."""
+        """Open what a second launch was given in this window (nothing: just come to the front)."""
         if self.isMinimized():
             # Keeps fullscreen or maximized; changeEvent resumes the players.
             self.setWindowState(self.windowState() & ~Qt.WindowMinimized | Qt.WindowActive)
