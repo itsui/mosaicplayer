@@ -36,6 +36,9 @@ if not windows:
         r"Xi|Xrandr|Xinerama|Xcursor|Xss|Xv|xkbcommon.*|wayland-.*|va|va-drm|va-x11|"
         r"va-wayland|vdpau|vulkan|cuda|nvidia.*|asound|pulse.*|pipewire.*|jack|"
         r"fontconfig|freetype|dbus-1|udev|systemd|glib-2\.0|gobject-2\.0|gio-2\.0|"
+        # What the system's fontconfig and glib need: older bundled copies stop
+        # the app from starting on newer systems (Arch, for one).
+        r"expat|mount|blkid|pcre2-8|z|gmodule-2\.0|gthread-2\.0|"
         r"c|m|dl|pthread|rt|stdc\+\+|gcc_s)\.so.*")
     a.binaries = [b for b in a.binaries if not system_only.fullmatch(os.path.basename(b[0]))]
 

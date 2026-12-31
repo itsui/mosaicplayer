@@ -13,6 +13,8 @@
   while videos are open now asks whether to save the current ones, then replaces
   them. Before, answering No to its question added the playlist to the open
   videos. To add one on purpose, drop it on the window.
+- Linux: the AppImage starts again on newer systems such as Arch and CachyOS,
+  where it stopped with an error about libfontconfig or libmount.
 
 ## 0.4.0
 
