@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1
 
 - A playlist now always replaces the open videos, after asking whether to save
   them: also when it is dropped on the window, opened from the file manager or
